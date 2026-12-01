@@ -1,0 +1,51 @@
+HW12. Фактические результаты, переданные пользователем из psql
+PostgreSQL 17.11 (Debian 17.11-1.pgdg13+2), Docker, hw12db, pract_functions
+
+Создание объектов:
+CREATE TABLE goods            -> CREATE TABLE
+INSERT двух товаров           -> INSERT 0 2
+CREATE TABLE sales            -> CREATE TABLE
+CREATE TABLE good_sum_mart    -> CREATE TABLE
+UNIQUE(good_name)             -> ALTER TABLE
+sale_unit_price               -> ALTER TABLE
+set_sale_price()              -> CREATE FUNCTION
+trg_set_sale_price            -> CREATE TRIGGER
+refresh_good_sum_mart()       -> CREATE FUNCTION
+trg_refresh_good_sum_mart     -> CREATE TRIGGER
+
+После INSERT четырех продаж -> INSERT 0 4:
+sales_id | good_id | sales_qty | sale_unit_price
+---------+---------+-----------+----------------
+1        | 1       | 10        | 0.50
+2        | 1       | 1         | 0.50
+3        | 1       | 120       | 0.50
+4        | 2       | 1         | 185000000.01
+
+Витрина после INSERT:
+Автомобиль Ferrari FXX K | 185000000.01
+Спички хозяйственные     | 65.50
+
+В транзакции проверки UPDATE / DELETE:
+UPDATE sales SET sales_qty = 20 WHERE sales_id = 1; -> UPDATE 1
+Спички хозяйственные     | 70.50
+Автомобиль Ferrari FXX K | 185000000.01
+
+DELETE FROM sales WHERE sales_id = 2; -> DELETE 1
+Спички хозяйственные     | 70.00
+Автомобиль Ferrari FXX K | 185000000.01
+
+UPDATE sales SET good_id = 2 WHERE sales_id = 1; -> UPDATE 1
+Спички хозяйственные     | 60.00
+Автомобиль Ferrari FXX K | 3885000000.21
+ROLLBACK -> ROLLBACK
+
+В отдельной транзакции:
+UPDATE goods SET good_price = 1.00 WHERE goods_id = 1; -> UPDATE 1
+goods.good_price для спичек = 1.00
+Витрина для спичек остается 65.50
+ROLLBACK -> ROLLBACK
+
+Примечание. В присланном выводе терминала присутствовал визуально
+поврежденный фрагмент текста при создании refresh_good_sum_mart().
+Сервер ответил CREATE FUNCTION и все описанные проверки прошли.
+В приложенном triggers.sql функция приведена в чистом, исправленном виде.

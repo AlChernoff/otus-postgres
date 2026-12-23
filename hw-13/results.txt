@@ -1,0 +1,199 @@
+ Network hw-13_default Creating 
+ Network hw-13_default Created 
+ Container pg17-hw13 Creating 
+ Container pg17-hw13 Created 
+ Container pg17-hw13 Starting 
+ Container pg17-hw13 Started 
+
+
+===== 1. Схема и две одинаковые таблицы =====
+
+test_db=# SELECT version();
+                                                          version                                                           
+----------------------------------------------------------------------------------------------------------------------------
+ PostgreSQL 17.11 (Debian 17.11-1.pgdg13+2) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit
+(1 row)
+
+
+test_db=# CREATE SCHEMA my_schema;
+CREATE SCHEMA
+
+test_db=# CREATE TABLE my_schema.table1 (id integer PRIMARY KEY, name text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE
+
+test_db=# CREATE TABLE my_schema.table2 (LIKE my_schema.table1 INCLUDING ALL);
+CREATE TABLE
+
+
+===== 2. 100 строк в table1 =====
+
+test_db=# INSERT INTO my_schema.table1 (id, name) SELECT g, 'item_' || g FROM generate_series(1, 100) AS g;
+INSERT 0 100
+
+test_db=# SELECT count(*), min(id), max(id) FROM my_schema.table1;
+ count | min | max 
+-------+-----+-----
+   100 |   1 | 100
+(1 row)
+
+
+
+===== 3. Каталог для бэкапов =====
+
+$ mkdir -p /var/lib/postgresql/backups
+
+$ ls -ld /var/lib/postgresql/backups
+drwxr-xr-x 2 postgres postgres 4096 Dec 23 09:13 /var/lib/postgresql/backups
+
+
+===== 4. Выгрузка table1 в CSV =====
+
+test_db=# \copy my_schema.table1 TO '/var/lib/postgresql/backups/table1.csv' WITH (FORMAT csv, HEADER)
+COPY 100
+
+$ head -n 4 /var/lib/postgresql/backups/table1.csv
+id,name,created_at
+1,item_1,2026-12-23 09:13:45.730008+00
+2,item_2,2026-12-23 09:13:45.730008+00
+3,item_3,2026-12-23 09:13:45.730008+00
+
+$ wc -l /var/lib/postgresql/backups/table1.csv
+101 /var/lib/postgresql/backups/table1.csv
+
+
+===== 5. Загрузка CSV в table2 =====
+
+test_db=# \copy my_schema.table2 FROM '/var/lib/postgresql/backups/table1.csv' WITH (FORMAT csv, HEADER)
+COPY 100
+
+test_db=# SELECT count(*) FROM my_schema.table2;
+ count 
+-------
+   100
+(1 row)
+
+
+test_db=# SELECT count(*) AS differences FROM ((TABLE my_schema.table1 EXCEPT TABLE my_schema.table2) UNION ALL (TABLE my_schema.table2 EXCEPT TABLE my_schema.table1)) AS d;
+ differences 
+-------------
+           0
+(1 row)
+
+
+
+===== 6. pg_dump: кастомный формат, только my_schema =====
+
+$ pg_dump -d test_db -Fc -n my_schema -f /var/lib/postgresql/backups/my_schema.dump
+
+$ ls -l /var/lib/postgresql/backups
+total 12
+-rw-r--r-- 1 postgres postgres 3710 Dec 23 09:13 my_schema.dump
+-rw-r--r-- 1 postgres postgres 4103 Dec 23 09:13 table1.csv
+
+$ pg_restore -l /var/lib/postgresql/backups/my_schema.dump
+;
+; Archive created at 2026-12-23 09:13:46 UTC
+;     dbname: test_db
+;     TOC Entries: 11
+;     Compression: gzip
+;     Dump Version: 1.16-0
+;     Format: CUSTOM
+;     Integer: 4 bytes
+;     Offset: 8 bytes
+;     Dumped from database version: 17.11 (Debian 17.11-1.pgdg13+2)
+;     Dumped by pg_dump version: 17.11 (Debian 17.11-1.pgdg13+2)
+;
+;
+; Selected TOC Entries:
+;
+6; 2615 16385 SCHEMA - my_schema postgres
+218; 1259 16386 TABLE my_schema table1 postgres
+219; 1259 16394 TABLE my_schema table2 postgres
+3429; 0 16386 TABLE DATA my_schema table1 postgres
+3430; 0 16394 TABLE DATA my_schema table2 postgres
+3281; 2606 16393 CONSTRAINT my_schema table1 table1_pkey postgres
+3283; 2606 16401 CONSTRAINT my_schema table2 table2_pkey postgres
+
+
+===== 7. Восстановление только table2 в restored_db =====
+
+$ createdb restored_db
+
+restored_db=# CREATE SCHEMA my_schema;
+CREATE SCHEMA
+
+$ pg_restore -d restored_db -n my_schema -t table2 -v /var/lib/postgresql/backups/my_schema.dump
+pg_restore: connecting to database for restore
+pg_restore: creating TABLE "my_schema.table2"
+pg_restore: processing data for table "my_schema.table2"
+
+restored_db=# \dt my_schema.*
+           List of relations
+  Schema   |  Name  | Type  |  Owner   
+-----------+--------+-------+----------
+ my_schema | table2 | table | postgres
+(1 row)
+
+
+restored_db=# SELECT count(*), min(id), max(id) FROM my_schema.table2;
+ count | min | max 
+-------+-----+-----
+   100 |   1 | 100
+(1 row)
+
+
+restored_db=# \d my_schema.table2
+                        Table "my_schema.table2"
+   Column   |           Type           | Collation | Nullable | Default 
+------------+--------------------------+-----------+----------+---------
+ id         | integer                  |           | not null | 
+ name       | text                     |           | not null | 
+ created_at | timestamp with time zone |           | not null | now()
+
+
+
+===== 8. Возвращаем первичный ключ (ключ -t его не восстанавливает) =====
+
+$ bash -c pg_restore\ -l\ /var/lib/postgresql/backups/my_schema.dump\ \|\ grep\ \'CONSTRAINT\ my_schema\ table2\ \'\ \>\ /var/lib/postgresql/backups/table2_pkey.list
+
+$ cat /var/lib/postgresql/backups/table2_pkey.list
+3283; 2606 16401 CONSTRAINT my_schema table2 table2_pkey postgres
+
+$ pg_restore -d restored_db -L /var/lib/postgresql/backups/table2_pkey.list /var/lib/postgresql/backups/my_schema.dump
+
+restored_db=# \d my_schema.table2
+                        Table "my_schema.table2"
+   Column   |           Type           | Collation | Nullable | Default 
+------------+--------------------------+-----------+----------+---------
+ id         | integer                  |           | not null | 
+ name       | text                     |           | not null | 
+ created_at | timestamp with time zone |           | not null | now()
+Indexes:
+    "table2_pkey" PRIMARY KEY, btree (id)
+
+
+
+===== 9. Эксперимент: восстановление без заранее созданной схемы (ожидается ошибка) =====
+
+$ createdb no_schema_db
+
+$ pg_restore -d no_schema_db -n my_schema -t table2 /var/lib/postgresql/backups/my_schema.dump
+pg_restore: error: could not execute query: ERROR:  schema "my_schema" does not exist
+LINE 1: CREATE TABLE my_schema.table2 (
+                     ^
+Command was: CREATE TABLE my_schema.table2 (
+    id integer NOT NULL,
+    name text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+pg_restore: error: could not execute query: ERROR:  schema "my_schema" does not exist
+Command was: ALTER TABLE my_schema.table2 OWNER TO postgres;
+
+pg_restore: error: could not execute query: ERROR:  schema "my_schema" does not exist
+Command was: COPY my_schema.table2 (id, name, created_at) FROM stdin;
+pg_restore: warning: errors ignored on restore: 3
+exit code: 1
+
+$ dropdb no_schema_db

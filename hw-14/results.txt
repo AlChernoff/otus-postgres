@@ -1,0 +1,258 @@
+ Network hw-14_default Creating 
+ Network hw-14_default Created 
+ Container pg3-hw14 Creating 
+ Container pg2-hw14 Creating 
+ Container pg1-hw14 Creating 
+ Container pg1-hw14 Created 
+ Container pg2-hw14 Created 
+ Container pg3-hw14 Created 
+ Container pg3-hw14 Starting 
+ Container pg1-hw14 Starting 
+ Container pg2-hw14 Starting 
+ Container pg3-hw14 Started 
+ Container pg1-hw14 Started 
+ Container pg2-hw14 Started 
+ Container pg3-hw14 Waiting 
+ Container pg1-hw14 Waiting 
+ Container pg2-hw14 Waiting 
+ Container pg3-hw14 Healthy 
+ Container pg1-hw14 Healthy 
+ Container pg2-hw14 Healthy 
+=== 1. Таблицы на всех трёх узлах ===
+
+pg1=# CREATE TABLE test  (id int PRIMARY KEY, val text NOT NULL);
+CREATE TABLE
+
+pg1=# CREATE TABLE test2 (id int PRIMARY KEY, val text NOT NULL);
+CREATE TABLE
+
+pg1=# GRANT SELECT ON test, test2 TO repl;
+GRANT
+
+pg2=# CREATE TABLE test  (id int PRIMARY KEY, val text NOT NULL);
+CREATE TABLE
+
+pg2=# CREATE TABLE test2 (id int PRIMARY KEY, val text NOT NULL);
+CREATE TABLE
+
+pg2=# GRANT SELECT ON test, test2 TO repl;
+GRANT
+
+pg3=# CREATE TABLE test  (id int PRIMARY KEY, val text NOT NULL);
+CREATE TABLE
+
+pg3=# CREATE TABLE test2 (id int PRIMARY KEY, val text NOT NULL);
+CREATE TABLE
+
+pg3=# GRANT SELECT ON test, test2 TO repl;
+GRANT
+=== 2. Публикации ===
+
+pg1=# CREATE PUBLICATION pub_test FOR TABLE test;
+CREATE PUBLICATION
+
+pg2=# CREATE PUBLICATION pub_test2 FOR TABLE test2;
+CREATE PUBLICATION
+=== 3. Подписки ===
+
+pg2=# CREATE SUBSCRIPTION sub_pg2_test CONNECTION 'host=pg1 dbname=test_db user=repl password=repl' PUBLICATION pub_test;
+NOTICE:  created replication slot "sub_pg2_test" on publisher
+CREATE SUBSCRIPTION
+
+pg1=# CREATE SUBSCRIPTION sub_pg1_test2 CONNECTION 'host=pg2 dbname=test_db user=repl password=repl' PUBLICATION pub_test2;
+NOTICE:  created replication slot "sub_pg1_test2" on publisher
+CREATE SUBSCRIPTION
+
+pg3=# CREATE SUBSCRIPTION sub_pg3_test CONNECTION 'host=pg1 dbname=test_db user=repl password=repl' PUBLICATION pub_test;
+NOTICE:  created replication slot "sub_pg3_test" on publisher
+CREATE SUBSCRIPTION
+
+pg3=# CREATE SUBSCRIPTION sub_pg3_test2 CONNECTION 'host=pg2 dbname=test_db user=repl password=repl' PUBLICATION pub_test2;
+NOTICE:  created replication slot "sub_pg3_test2" on publisher
+CREATE SUBSCRIPTION
+=== 4. Физическая реплика pg4 от pg3 ===
+ Container pg4-hw14 Creating 
+ Container pg4-hw14 Created 
+ Container pg4-hw14 Starting 
+ Container pg4-hw14 Started 
+ Container pg4-hw14 Waiting 
+ Container pg4-hw14 Healthy 
+=== 5. Вставка в test на pg1 ===
+
+pg1=# INSERT INTO test VALUES (1, 'from pg1'), (2, 'from pg1');
+INSERT 0 2
+
+pg2=# SELECT * FROM test ORDER BY id;
+ id |   val    
+----+----------
+  1 | from pg1
+  2 | from pg1
+(2 rows)
+
+
+pg3=# SELECT * FROM test ORDER BY id;
+ id |   val    
+----+----------
+  1 | from pg1
+  2 | from pg1
+(2 rows)
+
+
+pg4=# SELECT * FROM test ORDER BY id;
+ id |   val    
+----+----------
+  1 | from pg1
+  2 | from pg1
+(2 rows)
+
+=== 6. Вставка в test2 на pg2 ===
+
+pg2=# INSERT INTO test2 VALUES (1, 'from pg2'), (2, 'from pg2');
+INSERT 0 2
+
+pg1=# SELECT * FROM test2 ORDER BY id;
+ id |   val    
+----+----------
+  1 | from pg2
+  2 | from pg2
+(2 rows)
+
+
+pg3=# SELECT * FROM test2 ORDER BY id;
+ id |   val    
+----+----------
+  1 | from pg2
+  2 | from pg2
+(2 rows)
+
+
+pg4=# SELECT * FROM test2 ORDER BY id;
+ id |   val    
+----+----------
+  1 | from pg2
+  2 | from pg2
+(2 rows)
+
+=== 7. UPDATE и DELETE тоже реплицируются ===
+
+pg1=# UPDATE test SET val = 'updated on pg1' WHERE id = 1;
+UPDATE 1
+
+pg1=# DELETE FROM test WHERE id = 2;
+DELETE 1
+
+pg4=# SELECT * FROM test ORDER BY id;
+ id |      val       
+----+----------------
+  1 | updated on pg1
+(1 row)
+
+=== 8. Состояние репликации ===
+
+pg1=# SELECT application_name, state, sync_state FROM pg_stat_replication ORDER BY 1;
+ application_name |   state   | sync_state 
+------------------+-----------+------------
+ sub_pg2_test     | streaming | async
+ sub_pg3_test     | streaming | async
+(2 rows)
+
+
+pg2=# SELECT application_name, state, sync_state FROM pg_stat_replication ORDER BY 1;
+ application_name |   state   | sync_state 
+------------------+-----------+------------
+ sub_pg1_test2    | streaming | async
+ sub_pg3_test2    | streaming | async
+(2 rows)
+
+
+pg3=# SELECT application_name, state, sync_state FROM pg_stat_replication ORDER BY 1;
+ application_name |   state   | sync_state 
+------------------+-----------+------------
+ walreceiver      | streaming | async
+(1 row)
+
+
+pg1=# SELECT subname, pid IS NOT NULL AS running FROM pg_stat_subscription ORDER BY 1;
+    subname    | running 
+---------------+---------
+ sub_pg1_test2 | t
+(1 row)
+
+
+pg2=# SELECT subname, pid IS NOT NULL AS running FROM pg_stat_subscription ORDER BY 1;
+   subname    | running 
+--------------+---------
+ sub_pg2_test | t
+(1 row)
+
+
+pg3=# SELECT subname, pid IS NOT NULL AS running FROM pg_stat_subscription ORDER BY 1;
+    subname    | running 
+---------------+---------
+ sub_pg3_test  | t
+ sub_pg3_test2 | t
+(2 rows)
+
+
+pg3=# SELECT slot_name, slot_type, active FROM pg_replication_slots;
+ slot_name | slot_type | active 
+-----------+-----------+--------
+ pg4_slot  | physical  | t
+(1 row)
+
+
+pg4=# SELECT pg_is_in_recovery();
+ pg_is_in_recovery 
+-------------------
+ t
+(1 row)
+
+
+pg4=# SELECT status, sender_host, slot_name FROM pg_stat_wal_receiver;
+  status   | sender_host | slot_name 
+-----------+-------------+-----------
+ streaming | pg3         | pg4_slot
+(1 row)
+
+=== 9. pg4 только для чтения ===
+
+pg4=# INSERT INTO test VALUES (100, ...);
+ERROR:  cannot execute INSERT in a read-only transaction
+=== 10. Объединённое чтение и бэкап на pg3 ===
+
+pg3=# SELECT 'test' AS source, * FROM test UNION ALL SELECT 'test2', * FROM test2 ORDER BY 1, 2;
+ source | id |      val       
+--------+----+----------------
+ test   |  1 | updated on pg1
+ test2  |  1 | from pg2
+ test2  |  2 | from pg2
+(3 rows)
+
+;
+; Archive created at 2026-12-23 12:14:51 UTC
+;     dbname: test_db
+;     TOC Entries: 12
+;     Compression: gzip
+;     Dump Version: 1.16-0
+;     Format: CUSTOM
+;     Integer: 4 bytes
+;     Offset: 8 bytes
+;     Dumped from database version: 17.11 (Debian 17.11-1.pgdg13+2)
+;     Dumped by pg_dump version: 17.11 (Debian 17.11-1.pgdg13+2)
+;
+;
+; Selected TOC Entries:
+;
+217; 1259 16386 TABLE public test postgres
+3434; 0 0 ACL public TABLE test postgres
+218; 1259 16393 TABLE public test2 postgres
+3435; 0 0 ACL public TABLE test2 postgres
+3426; 0 16386 TABLE DATA public test postgres
+3427; 0 16393 TABLE DATA public test2 postgres
+3278; 2606 16399 CONSTRAINT public test2 test2_pkey postgres
+3276; 2606 16392 CONSTRAINT public test test_pkey postgres
+ test | test2 
+------+-------
+    1 |     2
+(1 row)
+

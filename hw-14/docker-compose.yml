@@ -1,0 +1,50 @@
+# Четыре контейнера вместо четырёх ВМ. Пароли учебные.
+x-pg: &pg
+  image: postgres:17
+  environment:
+    POSTGRES_PASSWORD: postgres
+    POSTGRES_DB: test_db
+  healthcheck:
+    test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "test_db"]
+    interval: 2s
+    retries: 30
+
+services:
+  pg1:
+    <<: *pg
+    container_name: pg1-hw14
+    command: ["postgres", "-c", "wal_level=logical"]
+    volumes: ["./init:/docker-entrypoint-initdb.d:ro"]
+    ports: ["5441:5432"]
+
+  pg2:
+    <<: *pg
+    container_name: pg2-hw14
+    command: ["postgres", "-c", "wal_level=logical"]
+    volumes: ["./init:/docker-entrypoint-initdb.d:ro"]
+    ports: ["5442:5432"]
+
+  pg3:
+    <<: *pg
+    container_name: pg3-hw14
+    volumes: ["./init:/docker-entrypoint-initdb.d:ro"]
+    ports: ["5443:5432"]
+
+  # Физическая реплика pg3: при пустом каталоге данных снимает копию pg_basebackup.
+  pg4:
+    <<: *pg
+    container_name: pg4-hw14
+    profiles: ["standby"]
+    environment:
+      PGPASSWORD: repl
+    user: postgres
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        set -e
+        if [ ! -s "$$PGDATA/PG_VERSION" ]; then
+          pg_basebackup -h pg3 -U repl -D "$$PGDATA" -R -X stream -C -S pg4_slot -c fast
+          chmod 700 "$$PGDATA"
+        fi
+        exec postgres
+    ports: ["5444:5432"]
